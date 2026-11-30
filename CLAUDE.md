@@ -70,6 +70,14 @@ Home Assistant custom integration for Riello BeSMART thermostats/boilers
 - Cloud responses look like `{"error_code": .., "status": true, "message": {...}}`.
   Invalid values: empty, `None`, `"null"`, `"DNCON"`, strings containing
   `disable`. Use `api.parse_value()`; `"0.0"` is a valid 0, not unknown.
+  Exception (0.10.2, candrea77/ha-besmart#20): `Boilers/data` sends
+  placeholder zeros, dropped by `coordinator._sanitize_boiler()` (last valid
+  value kept, None without history): pressure 0.0 unless the last valid one
+  was <= 0.5 bar; flow temperature 0.0; outdoor 0.0 with pressure 0.0 in the
+  same read or a jump >= 2 °C from a valid value read less than 3 h before;
+  DHW set point outside `api.DHW_TEMP_MIN`..`DHW_TEMP_MAX`, only in Celsius
+  (boiler `unit` "0"; other units pass unchanged). Modulation 0.0 stays
+  valid.
 
 ## Conventions
 

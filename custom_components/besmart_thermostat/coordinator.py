@@ -60,6 +60,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import (
+    DHW_TEMP_MAX,
+    DHW_TEMP_MIN,
     BesmartClient,
     BesmartSettingsError,
     BesmartValidationError,
@@ -111,6 +113,16 @@ SETTINGS_VERIFY_DELAY = 3
 # considered offline (cloud refresh ~3 min + margin), independent of the
 # polling interval and of "Refresh now".
 BOILER_OFFLINE_CONFIRM = 240
+
+# PATCH 0.10.2 (candrea77/ha-besmart#20): Boilers/data sometimes answers with
+# placeholder zeros instead of the boiler values. A pressure of 0.0 is real
+# only after a gradual drop (last valid value at most this many bar).
+BOILER_PRESSURE_LEAK_MAX = 0.5
+# An outdoor 0.0 is a placeholder when the last valid outdoor temperature,
+# read less than OUTDOOR_JUMP_WINDOW seconds before, differs by at least
+# OUTDOOR_JUMP degrees.
+OUTDOOR_JUMP = 2.0
+OUTDOOR_JUMP_WINDOW = 3 * 3600
 
 type BesmartData = dict[str, dict]
 
@@ -201,6 +213,9 @@ class BesmartDataUpdateCoordinator(DataUpdateCoordinator[BesmartData]):
         self._boiler_raw: dict[str, BoilerLink] = {}
         self._boiler_link: dict[str, BoilerLink] = {}
         self._offline_since: dict[str, float] = {}
+        # PATCH 0.10.2: last valid boiler value per wifi box and cloud field,
+        # as (raw value, parsed value, monotonic time). In memory only.
+        self._last_valid_boiler: dict[str, dict[str, tuple]] = {}
         super().__init__(
             hass,
             _LOGGER,
@@ -254,6 +269,7 @@ class BesmartDataUpdateCoordinator(DataUpdateCoordinator[BesmartData]):
             boiler = responses[0]
             if isinstance(boiler, dict):
                 core_ok = True
+                boiler = self._sanitize_boiler(wifi_box, boiler)
             if isinstance(boiler, Exception) or boiler is None:
                 # Transient error: keep the previous snapshot (no flapping).
                 boiler = prev_box.get("boiler")
@@ -306,6 +322,78 @@ class BesmartDataUpdateCoordinator(DataUpdateCoordinator[BesmartData]):
             raise UpdateFailed("No data returned from BeSMART cloud")
 
         return result
+
+    def _sanitize_boiler(self, wifi_box: str, data: dict) -> dict:
+        """PATCH 0.10.2 (candrea77/ha-besmart#20): drop placeholder zeros.
+
+        The cloud sometimes answers HTTP 200 with system pressure, flow and
+        outdoor temperature at 0.0 (and once the DHW set point at "0") while
+        the boiler works normally. Such a value is replaced by the last valid
+        one of the field, or by None (unknown) without history:
+        - pressure 0.0, unless the last valid pressure was at most
+          BOILER_PRESSURE_LEAK_MAX (a real, gradual loss);
+        - flow temperature 0.0;
+        - outdoor 0.0 with the pressure at 0.0 in the same read, or after a
+          jump of at least OUTDOOR_JUMP from the last valid outdoor value read
+          less than OUTDOOR_JUMP_WINDOW s before (a discarded 0.0 does not
+          become the last valid value);
+        - DHW set point outside DHW_TEMP_MIN..DHW_TEMP_MAX, only in Celsius
+          (unit "0", the water heater shows Fahrenheit otherwise): with other
+          units the value passes unchanged.
+        Exception to "0.0 is a valid 0" (modulation is not affected).
+        """
+        now = monotonic()
+        last = self._last_valid_boiler.setdefault(wifi_box, {})
+        values = {
+            key: parse_value(data.get(key))
+            for key in (
+                "system_pressure",
+                "heating_current_temp",
+                "outdoor_probe_temp",
+                "dhw_target_temp",
+            )
+        }
+
+        def placeholder(key: str, value: float) -> bool:
+            previous = last.get(key)
+            if key == "system_pressure":
+                return value == 0 and (
+                    previous is None or previous[1] > BOILER_PRESSURE_LEAK_MAX
+                )
+            if key == "heating_current_temp":
+                return value == 0
+            if key == "outdoor_probe_temp":
+                return value == 0 and (
+                    values["system_pressure"] == 0
+                    or (
+                        previous is not None
+                        and now - previous[2] < OUTDOOR_JUMP_WINDOW
+                        and abs(previous[1] - value) >= OUTDOOR_JUMP
+                    )
+                )
+            # dhw_target_temp: the limits are in Celsius.
+            return str(data.get("unit", "0")) == "0" and not (
+                DHW_TEMP_MIN <= value <= DHW_TEMP_MAX
+            )
+
+        clean = dict(data)
+        ignored = []
+        for key, value in values.items():
+            if value is None:
+                continue  # missing or invalid: handled by the entities
+            if placeholder(key, value):
+                previous = last.get(key)
+                clean[key] = previous[0] if previous else None
+                ignored.append(key)
+            else:
+                last[key] = (data[key], value, now)
+        if ignored:
+            _LOGGER.debug(
+                "placeholder boiler data for %s: ignored %s (last valid value kept)",
+                self.client.mask_wifi_box(wifi_box),
+                ", ".join(ignored),
+            )
+        return clean
 
     def _sanitize_thermostat(self, wifi_box: str, room_id: str, data: dict) -> dict:
         """PATCH 0.7 (b5): keep the last valid set points on partial reads.

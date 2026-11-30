@@ -31,6 +31,14 @@ DEFAULT_NAME = "BeSMART Water Heater"
 ATTR_PREVIOUS_CLIMATE_ACTIVE = "previous_climate_active"
 
 
+def _float_or_none(value) -> float | None:
+    """PATCH 0.10.2: parsed cloud value, or None when missing or invalid."""
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        return None
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -84,10 +92,12 @@ class WaterHeater(BesmartBoilerEntity, WaterHeaterEntity, RestoreEntity):
         # Safe defaults
         self._current_temp = 0.0
         self._current_mode = "2"
-        self._tempSet = 0.0
+        # PATCH 0.10.2: unknown (None) until the cloud sends a valid value
+        # (was 0.0, see candrea77/ha-besmart#20).
+        self._tempSet = None
         self._flame_status = 0
-        self._outdoor_temperature = 0.0
-        self._system_pressure = 0.0
+        self._outdoor_temperature = None
+        self._system_pressure = None
         # PATCH 0.5: restored across restarts via RestoreEntity (see
         # async_added_to_hass), so turn-on after a reboot picks the right mode.
         self._previous_climate_active = None
@@ -140,10 +150,9 @@ class WaterHeater(BesmartBoilerEntity, WaterHeaterEntity, RestoreEntity):
 
         self._current_mode = boiler.get("work_mode", "2")
 
-        try:
-            self._tempSet = float(boiler.get("dhw_target_temp", 0.0))
-        except (ValueError, TypeError):
-            self._tempSet = 0.0
+        # PATCH 0.10.2: a missing value (placeholder without history, see
+        # coordinator._sanitize_boiler) is unknown, not 0.0.
+        self._tempSet = _float_or_none(boiler.get("dhw_target_temp"))
 
         try:
             self._current_temp = float(boiler.get("dhw_current_temp", 0.0))
@@ -156,15 +165,8 @@ class WaterHeater(BesmartBoilerEntity, WaterHeaterEntity, RestoreEntity):
         except (ValueError, TypeError):
             self._flame_status = 0
 
-        try:
-            self._outdoor_temperature = float(boiler.get("outdoor_probe_temp", 0.0))
-        except (ValueError, TypeError):
-            self._outdoor_temperature = 0.0
-
-        try:
-            self._system_pressure = float(boiler.get("system_pressure", 0.0))
-        except (ValueError, TypeError):
-            self._system_pressure = 0.0
+        self._outdoor_temperature = _float_or_none(boiler.get("outdoor_probe_temp"))
+        self._system_pressure = _float_or_none(boiler.get("system_pressure"))
 
         self._current_unit = boiler.get("unit", "0")
 
