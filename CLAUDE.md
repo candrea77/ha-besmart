@@ -75,8 +75,9 @@ Home Assistant custom integration for Riello BeSMART thermostats/boilers
   value kept, None without history): pressure 0.0 unless the last valid one
   was <= 0.5 bar; flow temperature 0.0; outdoor 0.0 with pressure 0.0 in the
   same read or a jump >= 2 °C from a valid value read less than 3 h before;
-  DHW set point outside `api.DHW_TEMP_MIN`..`DHW_TEMP_MAX`. Modulation 0.0
-  stays valid.
+  DHW set point outside `api.DHW_TEMP_MIN`..`DHW_TEMP_MAX`, only in Celsius
+  (boiler `unit` "0"; other units pass unchanged). Modulation 0.0 stays
+  valid.
 
 ## Conventions
 

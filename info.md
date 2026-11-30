@@ -11,8 +11,8 @@
 - A pressure that drops gradually (0.5 bar or less, then 0) is still shown.
   A real outdoor 0 °C is shown when it arrives gradually; after a sudden
   drop of 2 °C or more, the previous value can stay for up to 3 hours.
-- **After a Home Assistant restart, these sensors stay unknown until the
-  cloud sends a valid value.**
+- **After a Home Assistant restart, if the first reading is a placeholder,
+  the sensor stays unknown until the cloud sends a valid value.**
 - **Water heater:** when the value is missing, the set point (`temperature`)
   and the attributes `system_pressure` and `outdoor_temperature` are now
   `null` (unknown) instead of `0.0`. Check templates and automations that use

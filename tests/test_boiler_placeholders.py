@@ -19,7 +19,7 @@ HTTP_500 = "500"
 FIELDS = ("system_pressure", "heating_current_temp", "outdoor_probe_temp", "dhw_target_temp")
 
 
-def boiler(pressure, flow, outdoor, dhw="38", flame="0"):
+def boiler(pressure, flow, outdoor, dhw="38", flame="0", unit="0"):
     return {
         "system_pressure": pressure,
         "heating_current_temp": flow,
@@ -28,6 +28,7 @@ def boiler(pressure, flow, outdoor, dhw="38", flame="0"):
         "dhw_target_temp": dhw,
         "flame_status": flame,
         "error": {"status": "0", "lock": "0", "code": "0"},
+        "unit": unit,
     }
 
 
@@ -191,6 +192,17 @@ async def test_dhw_set_point_outside_the_app_limits(make_coordinator, monkeypatc
     reads = [("10:00:00", boiler("1.5", "30.0", "5.5")), ("10:05:00", boiler("1.5", "30.0", "5.5", dhw=dhw))]
     _, shown = await replay(make_coordinator, monkeypatch, reads)
     assert shown[-1][1][3] == expected
+
+
+@pytest.mark.parametrize("dhw", ["100", "140", "86"])
+async def test_dhw_set_point_in_fahrenheit_passes_unchanged(make_coordinator, monkeypatch, dhw):
+    """The DHW limits are in Celsius: with unit "1" the value is not checked."""
+    reads = [
+        ("10:00:00", boiler("1.5", "30.0", "5.5", unit="1")),
+        ("10:05:00", boiler("1.5", "30.0", "5.5", dhw=dhw, unit="1")),
+    ]
+    _, shown = await replay(make_coordinator, monkeypatch, reads)
+    assert shown[-1][1][3] == dhw
 
 
 async def test_modulation_zero_is_still_valid(make_coordinator, monkeypatch):

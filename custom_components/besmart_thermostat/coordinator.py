@@ -337,7 +337,9 @@ class BesmartDataUpdateCoordinator(DataUpdateCoordinator[BesmartData]):
           jump of at least OUTDOOR_JUMP from the last valid outdoor value read
           less than OUTDOOR_JUMP_WINDOW s before (a discarded 0.0 does not
           become the last valid value);
-        - DHW set point outside DHW_TEMP_MIN..DHW_TEMP_MAX.
+        - DHW set point outside DHW_TEMP_MIN..DHW_TEMP_MAX, only in Celsius
+          (unit "0", the water heater shows Fahrenheit otherwise): with other
+          units the value passes unchanged.
         Exception to "0.0 is a valid 0" (modulation is not affected).
         """
         now = monotonic()
@@ -369,7 +371,10 @@ class BesmartDataUpdateCoordinator(DataUpdateCoordinator[BesmartData]):
                         and abs(previous[1] - value) >= OUTDOOR_JUMP
                     )
                 )
-            return not DHW_TEMP_MIN <= value <= DHW_TEMP_MAX
+            # dhw_target_temp: the limits are in Celsius.
+            return str(data.get("unit", "0")) == "0" and not (
+                DHW_TEMP_MIN <= value <= DHW_TEMP_MAX
+            )
 
         clean = dict(data)
         ignored = []
